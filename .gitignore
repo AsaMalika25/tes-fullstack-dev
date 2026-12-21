@@ -1,0 +1,8 @@
+*.exe
+*.test
+*.out
+coverage.html
+.env
+.DS_Store
+bin/
+node_modules/

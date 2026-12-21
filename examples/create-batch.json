@@ -1,0 +1,9 @@
+{
+  "batch_no": "BATCH-001",
+  "documents": [
+    {
+      "document_no": "INV-001",
+      "payload": { "customer": "Lisa", "amount": 150000 }
+    }
+  ]
+}

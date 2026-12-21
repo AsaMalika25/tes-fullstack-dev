@@ -1,0 +1,7 @@
+{
+  "callback_id": "event-001",
+  "document_id": "GANTI_DENGAN_ID_DARI_CREATE_BATCH",
+  "status": "SUCCESS",
+  "attempt_count": 1,
+  "message": "Dokumen selesai diproses"
+}
