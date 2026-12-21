@@ -20,7 +20,17 @@ func NewHandler(service *docproc.Service, repo docproc.Repository) http.Handler 
 	a := &API{service: service, repo: repo}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "storage": "memory"})
+		storage := "memory"
+		if pg, ok := repo.(*docproc.PostgresRepository); ok {
+			storage = "postgres"
+			ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+			defer cancel()
+			if err := pg.Ping(ctx); err != nil {
+				writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "unavailable", "storage": storage})
+				return
+			}
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "storage": storage})
 	})
 	mux.HandleFunc("POST /batches", a.create)
 	mux.HandleFunc("GET /batches/{batchNo}", a.status)
