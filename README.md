@@ -3,7 +3,7 @@
 Layanan Go untuk mengirim dokumen ke Principal, membatasi request aktif secara
 global per service, menerima callback, dan melakukan retry secara aman.
 
-**Mulai dari demo, tanpa PostgreSQL dan tanpa paket Go tambahan:**
+**Demo terminal (penyimpanan memori):**
 
 ```sh
 go version
@@ -20,11 +20,11 @@ Panduan dari instalasi sampai mencoba API ada di
 ## Kebutuhan dan perintah
 
 - Go 1.23 atau lebih baru; gunakan rilis Go stabil yang masih didukung.
-- Tidak ada dependensi Go pihak ketiga, sehingga tidak diperlukan `go.sum`.
+- Driver PostgreSQL: `pgx/v5` melalui `database/sql`; dependensi dikunci di `go.mod` dan `go.sum`.
 - Race detector membutuhkan CGO dan compiler C yang sesuai platform. Pengguna
   Windows dapat menjalankan pemeriksaan race melalui WSL dengan GCC.
-- PostgreSQL hanya diperlukan untuk mencoba SQL secara terpisah. **Server Go
-  pada proyek ini menggunakan repository in-memory, bukan PostgreSQL.**
+- Server memakai **PostgreSQL secara default**, membutuhkan `DATABASE_URL` dan schema yang sudah diterapkan.
+- `cmd/demo` tetap memakai memori. Untuk HTTP demo tanpa database, pilih `STORAGE=memory` secara eksplisit.
 
 ```sh
 go build ./...
@@ -32,22 +32,44 @@ go vet ./...
 go test ./...
 go test -race -count=10 ./...
 go test ./internal/docproc -run '^$' -bench . -benchmem
-go run ./cmd/server
+go run ./cmd/server # setelah menyiapkan PostgreSQL di bawah
 ```
 
 Server lokal: `http://127.0.0.1:8080/health`. Tekan Ctrl+C untuk shutdown;
 request yang sedang berjalan menerima cancellation, lalu server menunggu handler
-selesai. Data hilang ketika proses berhenti. `cmd/demo` dan `cmd/server` adalah
-dua program terpisah; keduanya tidak berbagi penyimpanan.
+selesai. Data PostgreSQL bertahan setelah proses berhenti. `cmd/demo` dan `cmd/server`
+adalah dua program terpisah; demo tidak menulis ke database server.
+
+## Menjalankan PostgreSQL dan server
+
+Panduan lengkap PowerShell, PostgreSQL lokal/pgAdmin, dan Docker tersedia di
+[docs/postgresql.md](docs/postgresql.md). Cara cepat dengan Docker Compose:
+
+```sh
+cp .env.example .env
+# Ganti password lokal di .env dan samakan nilai pada DATABASE_URL.
+docker compose up -d --wait postgres
+# Ekspor DATABASE_URL dari .env ke shell; Go tidak otomatis membaca file .env.
+export DATABASE_URL='postgres://bulk:change-this-local-password@127.0.0.1:5432/bulk_documents?sslmode=disable'
+go run ./cmd/migrate # sekali pada database kosong
+go run ./cmd/server
+```
+
+`GET /health` menampilkan `storage: postgres` dan memeriksa koneksi database.
+`DATABASE_URL` kosong atau database tidak dapat dihubungi membuat startup gagal.
+Untuk demo HTTP sementara: `STORAGE=memory go run ./cmd/server`.
 
 ## Struktur proyek
 
 ```text
 cmd/demo/main.go               Demo otomatis di terminal
-cmd/server/main.go             HTTP server dan graceful shutdown
+cmd/server/main.go             HTTP server PostgreSQL dan graceful shutdown
+cmd/migrate/main.go            Bootstrap schema pada database kosong
 internal/docproc/model.go      Model, interface, konstanta, sentinel error
 internal/docproc/service.go    Enam fungsi utama dan pembatas request
-internal/docproc/memory.go     Repository atomik dengan mutex
+internal/docproc/memory.go     Repository demo atomik dengan mutex
+internal/docproc/postgres.go   Repository PostgreSQL: transaksi dan SKIP LOCKED
+internal/docproc/postgres_integration_test.go  Uji PostgreSQL multikoneksi
 internal/docproc/*_test.go     Unit test, concurrency test, benchmark
 internal/httpapi/              Endpoint, validasi JSON, HTTP test
 internal/principal/            Principal simulasi dan HTTP client
@@ -57,6 +79,9 @@ db/tests/                     Pemeriksaan SQL opsional dengan PostgreSQL WASM
 docs/answers.md               Esai transaksi dan performance
 docs/panduan-pemula.md         Penjelasan langkah demi langkah
 docs/validasi.md               Hasil dan batas validasi
+docs/postgresql.md             Instalasi, koneksi, migrasi, dan pengujian
+compose.yaml                  PostgreSQL lokal dengan volume persisten
+.env.example                  Contoh konfigurasi (tanpa kredensial nyata)
 examples/                     Contoh body JSON
 scripts/demo-http.ps1          Demo HTTP otomatis untuk PowerShell
 ```
@@ -67,8 +92,8 @@ scripts/demo-http.ps1          Demo HTTP otomatis untuk PowerShell
 | --- | --- |
 | `CreateBatch(ctx, batchNo, docs)` | Menyimpan seluruh batch secara atomik; status input direset ke PENDING, attempt 0. |
 | `ProcessBatch(ctx, batchNo)` | Mengirim snapshot dokumen PENDING lewat maksimal tiga worker lokal, dengan semaphore bersama. Menunggu semua worker selesai. |
-| `ProcessDocument(ctx, documentID)` | Mengambil slot global, claim atomik, menaikkan attempt, lalu Submit tanpa menahan mutex. Dokumen selain PENDING dilewati. |
-| `HandleCallback(ctx, cb)` | Menyimpan event dan mengubah dokumen dalam satu critical section. Duplikat identik adalah no-op. |
+| `ProcessDocument(ctx, documentID)` | Mengambil slot global, claim atomik, menaikkan attempt, lalu Submit tanpa menahan lock database/mutex. Dokumen selain PENDING dilewati. |
+| `HandleCallback(ctx, cb)` | Menyimpan event dan mengubah dokumen dalam satu transaksi/critical section. Duplikat identik adalah no-op. |
 | `RetryFailed(ctx, batchNo)` | FAILED dengan attempt < 3 menjadi PENDING. Mengembalikan jumlah; **tidak otomatis mengirim ulang**. |
 | `GetBatchStatus(ctx, batchNo)` | Menghitung snapshot konsisten, termasuk status berjumlah nol dan flag Done. |
 
@@ -106,7 +131,10 @@ dan menggabungkan error dengan `errors.Join`.
 8. **BatchNo duplikat adalah error jelas**, bukan membuat batch baru. Batch kosong,
    document_no duplikat dalam batch, dan JSON tidak valid ditolak. ID dokumen boleh
    disediakan lewat fungsi Go untuk test; endpoint HTTP membuat ID sendiri.
-9. **Status dihitung dari dokumen.** PENDING berarti belum ada attempt; IN_PROGRESS
+9. **ID PostgreSQL dibuat database.** BIGSERIAL dikembalikan sebagai string angka pada JSON.
+   Jangan isi `Document.ID` saat CreateBatch dengan adapter PostgreSQL; gunakan ID dari response
+   untuk callback. Adapter memori tetap menerima ID buatan pemanggil untuk test.
+10. **Status dihitung dari dokumen.** PENDING berarti belum ada attempt; IN_PROGRESS
    berarti masih ada pekerjaan/callback/retry; COMPLETED berarti tak ada PENDING,
    PROCESSING, atau FAILED yang masih layak retry. COMPLETED dapat berisi FAILED
    yang sudah mencapai tiga percobaan. Jangan menyamakannya dengan semua sukses.
@@ -169,8 +197,8 @@ menjamin Principal melakukan deduplikasi.
 attempt callback, constraint batas attempt, serta unique CallbackID. Kolom
 `batches.status` dan `total_documents` dipertahankan untuk menunjukkan kesesuaian
 dengan skema awal tetapi **tidak dipakai sebagai sumber status**; view
-`batch_progress` menghitungnya langsung. Adapter mendatang harus membaca view,
-atau memilih menghapus cache tersebut melalui migrasi.
+`batch_progress` menghitungnya langsung. Adapter PostgreSQL membaca view tersebut;
+kolom status cache pada batches bukan sumber kebenaran.
 
 Query callback lengkap ada pada bagian 7. Jalankan BEGIN, lock dokumen, CTE
 insert+update, periksa duplikat/konflik, lalu COMMIT dalam koneksi yang sama. Jangan
@@ -178,10 +206,25 @@ menjalankan query contoh insert bagian 6 sendirian dalam alur produksi. Query
 `queries.sql` adalah kumpulan statement berparameter, **bukan file migrasi yang
 dapat langsung dijalankan dengan psql -f**.
 
-ORM tidak ditambahkan karena hanya nilai tambah dan SQL locking lebih jelas
-ditulis eksplisit; versi ini sengaja memakai standard library agar mudah
-dijalankan pemula. Adapter PostgreSQL beserta integration test multikoneksi
-merupakan bonus yang belum diimplementasikan.
+Adapter memakai `database/sql` dan driver pgx, tanpa ORM, agar batas transaksi dan
+`FOR UPDATE SKIP LOCKED` terlihat jelas. Claim satu dokumen berlangsung dalam satu
+statement atomik. Semaphore Service tetap membatasi maksimal tiga request Principal
+lintas batch; connection pool database bukan pembatas request Principal.
+
+Integration test dengan PostgreSQL server nyata:
+
+```sh
+# Gunakan database khusus pengujian; akun perlu izin CREATE SCHEMA.
+export TEST_DATABASE_URL='postgres://bulk:change-this-local-password@127.0.0.1:5432/bulk_documents_test?sslmode=disable'
+go test -race -count=10 -tags=integration ./...
+```
+
+Setiap test membuat schema acak sendiri dan membersihkannya, tanpa DROP DATABASE
+atau TRUNCATE tabel pengguna. Tag integration tanpa TEST_DATABASE_URL akan gagal
+secara jelas. Suite memeriksa persistence setelah pool dibuka ulang, rollback create
+parsial, SKIP LOCKED saat baris dikunci koneksi lain, maksimal 3 Submit lintas batch,
+claim dokumen sama, retry 3 kali, backoff, fencing, callback bersamaan, rollback event
+jika update gagal, SUCCESS terminal, cancel/timeout, dan operasi campuran.
 
 Pemeriksaan SQL opsional, membutuhkan Node.js dan npm hanya untuk langkah ini:
 
@@ -213,10 +256,25 @@ lintas batch). Waktu jaringan tidak termasuk estimasi CPU dan dapat mendominasi.
 Perkiraan waktu pengiriman n dokumen berdurasi seragam t pada instance senggang
 adalah sekitar ceil(n/3) x t; tidak termasuk menunggu callback.
 
+### Kompleksitas adapter PostgreSQL
+
+Dengan N seluruh dokumen, n dokumen satu batch, C seluruh event, dan p total payload:
+
+| Operasi | Perkiraan waktu dengan index B-tree | Ruang tambahan aplikasi |
+| --- | --- | --- |
+| CreateBatch | O(n log N + p), satu transaksi dengan n insert | O(n + p) |
+| Batch / PendingIDs / ProcessBatch | O(log N + n + p), di luar jaringan | O(n + p) / O(n) untuk daftar ID |
+| Claim / Fail | O(log N + ukuran payload); dapat menunggu contention untuk update | O(ukuran payload) |
+| HandleCallback | O(log C + log N), ditambah waktu tunggu lock | O(ukuran event) |
+| Retry / Status | O(log N + n); retry juga memelihara index | O(1) di aplikasi |
+
+Ini estimasi algoritmik, bukan jaminan latency planner PostgreSQL. Progres dihitung
+langsung dari dokumen sehingga biaya agregasi bertambah sesuai ukuran batch.
+
 ## Batas implementasi dan perbaikan berikutnya
 
-- In-memory bukan penyimpanan tahan restart; callback audit juga bertambah selama
-  proses hidup. Tambahkan adapter PostgreSQL, pagination, dan retensi event.
+- PostgreSQL sudah tersedia dan tahan restart. Mode memori tetap sementara.
+  Pagination dan retensi event belum diimplementasikan.
 - Belum ada backoff/jitter di service. SQL sudah menyediakan next_retry_at.
 - Belum ada job lease/reconciliation otomatis. PROCESSING yang request-nya diterima
   tetapi callback-nya hilang perlu rekonsiliasi dengan Principal; jangan langsung

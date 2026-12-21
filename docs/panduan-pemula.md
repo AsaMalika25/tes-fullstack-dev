@@ -5,7 +5,9 @@ Hasilnya berupa teks JSON di terminal atau API. Anda tidak perlu membuat tampila
 web untuk memenuhi bagian wajib coding test ini.
 
 Mulailah dari langkah 1-5. Setelah demo berjalan, lanjutkan mencoba API dan membaca
-kode. PostgreSQL bisa dipelajari terakhir karena program utama memakai memori.
+kode. Demo terminal memakai memori; server HTTP kini memakai PostgreSQL.
+Siapkan koneksi melalui [panduan PostgreSQL](postgresql.md) sebelum menjalankan server.
+Untuk mengikuti demo HTTP lama tanpa database, set `$env:STORAGE = 'memory'` di PowerShell.
 
 ## 1. Pahami tujuan proyek
 
@@ -186,13 +188,15 @@ Biarkan terminal pertama tetap terbuka. Buka browser di:
 http://127.0.0.1:8080/health
 ```
 
-Responsnya berupa JSON dengan `"status":"ok"` dan `"storage":"memory"`.
+Responsnya berupa JSON dengan `"status":"ok"` dan `"storage":"postgres"`.
+Jika Anda memilih `STORAGE=memory` untuk demo, nilai storage menjadi `memory`.
 Alamat `/` tidak menyediakan halaman depan. Endpoint untuk mengecek proses
 berjalan adalah `/health`.
 
 Demo terminal sebelumnya dan server ini adalah program terpisah. Batch yang
 dibuat oleh `cmd/demo` tidak muncul di server. Jika server ditutup, semua batch
-yang ada di memorinya hilang dan perlu dibuat lagi.
+yang ada di memorinya hilang dan perlu dibuat lagi **hanya jika STORAGE=memory**.
+Dengan PostgreSQL, data tetap tersimpan setelah restart.
 
 ## 7. Coba API dari PowerShell
 
@@ -303,9 +307,9 @@ lambat, lock tersebut akan ikut menghambat callback dan pembacaan status.
 SQL dalam proyek menggunakan PostgreSQL, sehingga jangan dimasukkan ke
 phpMyAdmin/MySQL. `JSONB`, `FILTER`, dan `SKIP LOCKED` mengikuti PostgreSQL.
 
-Bagian ini adalah rancangan database dan query; server Go belum terhubung ke
-database. Itu sesuai deliverable wajib. Repository PostgreSQL adalah bagian
-opsional dalam soal.
+Server Go sudah terhubung ke PostgreSQL melalui adapter `database/sql` dan pgx.
+Ikuti [panduan koneksi PostgreSQL](postgresql.md) untuk DATABASE_URL, migrasi,
+dan pengujian multikoneksi.
 
 Jika PostgreSQL sudah terpasang, buat database khusus latihan melalui pgAdmin
 atau psql. Jangan memakai database berisi data penting. Contoh perintah psql:
@@ -381,7 +385,7 @@ pemeriksaan ada di `docs/validasi.md`.
 | HTTP 502 dengan fail_first | Kegagalan simulasi; lanjutkan retry lalu process. |
 | HTTP 502 dengan reject | Setiap attempt akan gagal; setelah tiga percobaan retry tidak menambah pekerjaan. |
 | Status masih PROCESSING | Kirim callback; diterima Principal belum berarti selesai. |
-| Batch hilang setelah restart | Penyimpanan versi ini berada di memori. |
+| Batch hilang setelah restart | Periksa STORAGE; mode memory bersifat sementara. PostgreSQL memakai data persisten. |
 | Query PostgreSQL gagal di MySQL | Jalankan di PostgreSQL, bukan phpMyAdmin. |
 
 Rujukan resmi: https://go.dev/doc/install dan

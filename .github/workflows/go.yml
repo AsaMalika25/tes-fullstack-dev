@@ -1,0 +1,40 @@
+name: Go and PostgreSQL
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: bulk
+          POSTGRES_PASSWORD: local-ci-password
+          POSTGRES_DB: bulk_documents_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U bulk -d bulk_documents_test"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 15
+    env:
+      TEST_DATABASE_URL: postgres://bulk:local-ci-password@127.0.0.1:5432/bulk_documents_test?sslmode=disable
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - run: go mod download
+      - run: go build ./...
+      - run: go vet -tags=integration ./...
+      - run: go test -race -count=10 -tags=integration ./...

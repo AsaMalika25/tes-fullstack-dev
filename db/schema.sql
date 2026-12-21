@@ -57,10 +57,10 @@ WITH counts AS (
            count(d.id) FILTER (WHERE d.status = 'PENDING')::int AS pending,
            count(d.id) FILTER (WHERE d.status = 'PROCESSING')::int AS processing,
            count(d.id) FILTER (WHERE d.status = 'SUCCESS')::int AS success,
+           count(d.id) FILTER (WHERE d.status = 'FAILED')::int AS failed,
            count(d.id) FILTER (WHERE d.status = 'FAILED'
                AND d.attempt_count < d.max_attempts)::int AS retryable_failed,
            COALESCE(bool_or(d.attempt_count > 0), false) AS started
-           count(d.id) FILTER (WHERE d.status = 'FAILED')::int AS failed,
     FROM batches b LEFT JOIN documents d ON d.batch_id = b.id
     GROUP BY b.id, b.batch_no
 )
@@ -71,3 +71,4 @@ SELECT *,
 FROM counts;
 
 COMMIT;
+

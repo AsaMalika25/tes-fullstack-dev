@@ -148,3 +148,19 @@ Rujukan resmi:
 - https://www.postgresql.org/docs/17/sql-insert.html
 - https://www.postgresql.org/docs/17/explicit-locking.html
 - https://www.postgresql.org/docs/17/using-explain.html
+
+## Implementasi adapter PostgreSQL
+
+`internal/docproc/postgres.go` kini menjalankan desain transaksi di atas melalui
+`database/sql` dan driver pgx. `Create` memakai satu transaksi untuk batch dan semua
+dokumen. `Claim` mengunci maksimal satu ID menggunakan SKIP LOCKED setelah Service
+mendapat slot, memperbarui attempt dan status, lalu melepas lock sebelum Submit.
+`ApplyCallback` memakai READ COMMITTED, unique callback_id, dan lock dokumen. Query
+baru setelah ON CONFLICT tanpa row dapat melihat event pemenang transaksi lain dan
+membandingkan isinya. Insert event dan update status commit bersama. `Batch` memakai
+snapshot REPEATABLE READ; `Status` satu query pada view batch_progress. Kolom cache
+status pada tabel batches tidak dipakai sebagai sumber kebenaran.
+
+Enam integration test multikoneksi memeriksa SQL nyata, termasuk rollback ketika
+update callback ditolak constraint, contention baris, retry, cancellation, dan
+persistence. Panduan menjalankan serta batas adapter ada di [postgresql.md](postgresql.md).
