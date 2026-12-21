@@ -1,0 +1,13 @@
+{
+  "batch_no": "TEST-RETRY-001",
+  "documents": [
+    {
+      "document_no": "INV-RETRY-001",
+      "payload": {
+        "customer": "Lisa",
+        "amount": 150000,
+        "reject": true
+      }
+    }
+  ]
+}
