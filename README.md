@@ -17,6 +17,9 @@ Panduan dari instalasi sampai mencoba API ada di
 [docs/panduan-pemula.md](docs/panduan-pemula.md). Jawaban esai ada di
 [docs/answers.md](docs/answers.md).
 
+Dua skenario JSON untuk demonstrasi normal dan batas retry tersedia dalam
+[panduan examples](examples/README.md), lengkap dengan perintah Windows CMD dan hasil yang diharapkan.
+
 ## Kebutuhan dan perintah
 
 - Go 1.23 atau lebih baru; gunakan rilis Go stabil yang masih didukung.
